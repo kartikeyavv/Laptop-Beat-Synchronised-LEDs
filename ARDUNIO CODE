@@ -1,0 +1,92 @@
+#include <Adafruit_NeoPixel.h>
+#include <math.h>
+
+#define LED_PIN 3
+#define BUTTON_PIN 2
+#define LED_COUNT 8
+#define SERIAL_BAUD 115200
+
+Adafruit_NeoPixel strip(LED_COUNT, LED_PIN, NEO_GRB + NEO_KHZ800);
+uint8_t mode = 0;
+const uint8_t MODE_COUNT = 5;
+bool flashActive = false;
+unsigned long flashUntil = 0, lastButtonChange = 0, lastIdle = 0;
+bool lastReading = HIGH, stableButton = HIGH;
+
+uint32_t wheel(byte p) {
+  p = 255 - p;
+  if (p < 85) return strip.Color(255 - p * 3, 0, p * 3);
+  if (p < 170) { p -= 85; return strip.Color(0, p * 3, 255 - p * 3); }
+  p -= 170; return strip.Color(p * 3, 255 - p * 3, 0);
+}
+
+void beatEffect() {
+  switch (mode) {
+    case 0: strip.fill(strip.Color(255,255,255)); break;
+    case 1: strip.fill(strip.Color(255,35,0)); break;
+    case 2: strip.fill(strip.Color(0,70,255)); break;
+    case 3:
+      for (int i=0; i<LED_COUNT; i++) strip.setPixelColor(i, wheel((i*32 + millis()/8) & 255));
+      break;
+    case 4:
+      for (int i=0; i<LED_COUNT; i++)
+        strip.setPixelColor(i, i%2 ? strip.Color(150,0,255) : strip.Color(0,255,70));
+      break;
+  }
+  strip.show();
+  flashActive = true;
+  flashUntil = millis() + 110;
+}
+
+void idleEffect() {
+  if (millis() - lastIdle < 35) return;
+  lastIdle = millis();
+  for (int i=0; i<LED_COUNT; i++) {
+    byte v = (byte)(sin(millis()/350.0 + i*0.8)*35 + 45);
+    strip.setPixelColor(i, strip.Color(0, v/2, v));
+  }
+  strip.show();
+}
+
+void checkButton() {
+  bool r = digitalRead(BUTTON_PIN);
+  if (r != lastReading) { lastButtonChange = millis(); lastReading = r; }
+  if (millis() - lastButtonChange > 35 && r != stableButton) {
+    stableButton = r;
+    if (stableButton == LOW) {
+      mode = (mode + 1) % MODE_COUNT;
+      for (int i=0; i<LED_COUNT; i++) strip.setPixelColor(i, wheel(mode*48 + i*12));
+      strip.show();
+      delay(100);
+    }
+  }
+}
+
+void checkSerial() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == 'B' || c == 'b') beatEffect();
+    if (c >= '0' && c <= '4') mode = c - '0';
+  }
+}
+
+void setup() {
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  Serial.begin(SERIAL_BAUD);
+  strip.begin();
+  strip.setBrightness(100);
+  strip.show();
+  delay(250);
+  Serial.println("READY");
+}
+
+void loop() {
+  checkButton();
+  checkSerial();
+  if (flashActive && millis() >= flashUntil) {
+    flashActive = false;
+    strip.clear();
+    strip.show();
+  }
+  if (!flashActive) idleEffect();
+}
